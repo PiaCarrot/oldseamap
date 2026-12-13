@@ -1,0 +1,38 @@
+# Build a standalone 64-bit Windows GUI executable from WSL/Linux.
+# FLTK_ROOT must contain FLTK built for Windows with bundled PNG/JPEG/zlib.
+CROSS_ROOT ?= $(CURDIR)/lib/mingw/usr
+FLTK_ROOT ?= $(CURDIR)/lib/fltk-windows
+CXX := $(CROSS_ROOT)/bin/x86_64-w64-mingw32-g++-posix
+WINDRES := $(CROSS_ROOT)/bin/x86_64-w64-mingw32-windres
+STRIP := $(CROSS_ROOT)/bin/x86_64-w64-mingw32-strip
+CXXFLAGS := -B$(CROSS_ROOT)/bin/ -std=c++17 -O2 -DNDEBUG -DNOMINMAX -DUNICODE -D_UNICODE -DWIN32 -D_WIN32_WINNT=0x0601 -Isrc -Ires -I$(FLTK_ROOT)/include -I$(FLTK_ROOT)/include/FL/images
+LIBS := $(shell $(FLTK_ROOT)/bin/fltk-config --use-images --ldstaticflags)
+OBJECTS := $(patsubst src/%.cpp,tmp/windows/%.o,$(wildcard src/*.cpp))
+TARGET := bin/Release/oldseamap.exe
+
+.PHONY: all
+all: $(TARGET)
+
+tmp/windows/%.o: src/%.cpp $(wildcard src/*.h) $(wildcard res/*.xpm) res/help.html
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+tmp/windows/resources.o: res/windows.rc res/app.ico res/app.manifest src/version.h
+	@mkdir -p $(@D)
+	$(WINDRES) --preprocessor="$(CROSS_ROOT)/bin/x86_64-w64-mingw32-gcc-posix" --preprocessor-arg=-E --preprocessor-arg=-xc --preprocessor-arg=-DRC_INVOKED -Ires $< -O coff -o $@
+
+$(TARGET): $(OBJECTS) tmp/windows/resources.o
+	@mkdir -p $(@D)
+	$(CXX) -B$(CROSS_ROOT)/bin/ -static -static-libgcc -static-libstdc++ -mwindows -o $@ $^ $(LIBS) -lcomctl32 -lws2_32 -luuid -lole32 -loleaut32 -lshell32 -ladvapi32
+	$(STRIP) $@
+
+# Native Windows regression runner; pass a Windows project path as its argument.
+bin/Release/editor-test.exe: tests/editor-test.cpp $(filter-out tmp/windows/main.o,$(OBJECTS)) tmp/windows/resources.o
+	$(CXX) $(CXXFLAGS) -UNDEBUG -static -mwindows -o $@ $^ $(LIBS) -lcomctl32 -lws2_32 -luuid -lole32 -loleaut32 -lshell32 -ladvapi32
+
+bin/Release/item-balls-test.exe: tests/item-balls-test.cpp $(filter-out tmp/windows/main.o,$(OBJECTS)) tmp/windows/resources.o
+	$(CXX) $(CXXFLAGS) -UNDEBUG -static -mwindows -o $@ $^ $(LIBS) -lcomctl32 -lws2_32 -luuid -lole32 -loleaut32 -lshell32 -ladvapi32
+
+# Standalone connection-save regression runner, including repeated UNC saves.
+bin/Release/island-project-test.exe: tests/island-project-test.cpp src/island-project.cpp src/island-project.h
+	$(CXX) $(CXXFLAGS) -UNDEBUG -static -o $@ tests/island-project-test.cpp src/island-project.cpp
